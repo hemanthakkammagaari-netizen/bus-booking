@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bus Ticket Booking</title>
+<style>
+  body { font-family: Arial, sans-serif; background: #f2f2f2; margin: 0; padding: 20px; }
+  .box { max-width: 600px; margin: auto; background: #fff; padding: 25px; border-radius: 16px; box-shadow: 0 4px 16px #0002; }
+  h1 { background: #d32f2f; color: #fff; text-align: center; padding: 25px 10px; border-radius: 12px; }
+  input, button { width: 100%; box-sizing: border-box; padding: 16px; margin-top: 12px; border-radius: 10px; font-size: 16px; }
+  input { border: 1px solid #ccc; }
+  button { background: #d32f2f; color: #fff; border: 0; cursor: pointer; }
+  .seats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .seats button { margin: 0; padding: 12px 0; background: #2e7d32; }
+  .seats button:disabled { background: #aaa; cursor: default; }
+  .card { border: 1px solid #ddd; border-radius: 10px; padding: 12px; margin-top: 12px; }
+</style>
+</head>
+<body>
+<div class="box">
+  <h1>🚌 Bus Ticket Booking</h1>
+  <input id="from" placeholder="From">
+  <input id="to" placeholder="To">
+  <input id="date" type="date">
+  <button id="searchBtn">Search Buses</button>
+  <button id="myBtn">My Bookings</button>
+  <div id="results"></div>
+</div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-app.js";
+import { getFirestore, collection, doc, getDoc, getDocs, deleteDoc, query, where, runTransaction }
+  from "https://www.gstatic.com/firebasejs/12.0.0/firebase-firestore.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyCc89fKxkczC8kdk8XHKNeHwDX4xbtepS8",
+  authDomain: "bus-booking-3c336.firebaseapp.com",
+  projectId: "bus-booking-3c336",
+  storageBucket: "bus-booking-3c336.firebasestorage.app",
+  messagingSenderId: "1077462879006",
+  appId: "1:1077462879006:web:e20b91d670d0297bcf570f"
+};
+const db = getFirestore(initializeApp(firebaseConfig));
+
+const buses = [
+  { name: "Express", time: "06:00", fare: 250 },
+  { name: "Deluxe", time: "14:30", fare: 400 }
+];
+const results = document.getElementById("results");
+const value = id => document.getElementById(id).value.trim();
+
+// IDs of tickets booked from this browser
+function myIds() {
+  try { return JSON.parse(localStorage.getItem("myTickets")) || []; }
+  catch (e) { return []; }
+}
+const saveIds = ids => localStorage.setItem("myTickets", JSON.stringify(ids));
+
+function fail(error) {
+  console.error(error);
+  alert("Database error: " + error.message);
+}
+
+function addCard(text, label, action) {
+  const card = document.createElement("div");
+  card.className = "card";
+  card.textContent = text;
+  if (label) {
+    const button = document.createElement("button");
+    button.textContent = label;
+    button.onclick = action;
+    card.appendChild(button);
+  }
+  results.appendChild(card);
+}
+
+async function showBookings() {
+  results.textContent = "Loading...";
+  try {
+    const found = await Promise.all(myIds().map(id => getDoc(doc(db, "bookings", id))));
+    const tickets = found.filter(t => t.exists());
+    results.textContent = "";
+    if (tickets.length === 0) addCard("No bookings yet");
+    tickets.forEach(ticket => addCard(ticket.data().text, "Cancel", async () => {
+      try {
+        await deleteDoc(ticket.ref);
+        saveIds(myIds().filter(id => id !== ticket.id));
+        showBookings();
+      } catch (error) { fail(error); }
+    }));
+  } catch (error) { results.textContent = ""; fail(error); }
+}
+
+async function book(bus, from, to, date) {
+  const trip = encodeURIComponent([bus.name, from, to, date].join("|").toLowerCase());
+  results.textContent = "Loading seats...";
+  let taken;
+  try {
+    const found = await getDocs(query(collection(db, "bookings"), where("trip", "==", trip)));
+    taken = found.docs.map(t => t.data().seat);
+  } catch (error) { results.textContent = ""; fail(error); return; }
+
+  results.textContent = "";
+  addCard(`${bus.name} | ${from} to ${to} | ${date} | Tap a green seat`);
+  const grid = document.createElement("div");
+  grid.className = "seats";
+  for (let seat = 1; seat <= 40; seat++) {
+    const button = document.createElement("button");
+    button.textContent = seat;
+    button.disabled = taken.includes(seat);
+    button.onclick = async () => {
+      const name = (prompt(`Seat ${seat}. Passenger name:`) || "").trim();
+      if (!name) return;
+      const id = `${trip}_${seat}`;
+      const ref = doc(db, "bookings", id);
+      try {
+        await runTransaction(db, async tx => {
+          if ((await tx.get(ref)).exists()) throw new Error("Seat already booked");
+          tx.set(ref, { trip, seat, text: `${bus.name} | ${from} to ${to} | ${date} ${bus.time} | Seat ${seat} | ${name} | ₹${bus.fare}` });
+        });
+        saveIds([...myIds(), id]);
+        alert("Ticket booked!");
+        showBookings();
+      } catch (error) { fail(error); }
+    };
+    grid.appendChild(button);
+  }
+  results.appendChild(grid);
+}
+
+document.getElementById("searchBtn").onclick = () => {
+  const from = value("from"), to = value("to"), date = value("date");
+  if (!from || !to || !date) {
+    alert("Please fill all fields");
+    return;
+  }
+  results.textContent = "";
+  buses.forEach(bus => addCard(
+    `${bus.name} | ${from} to ${to} | ${bus.time} | ₹${bus.fare}`,
+    "Book",
+    () => book(bus, from, to, date)
+  ));
+};
+
+document.getElementById("myBtn").onclick = showBookings;
+</script>
+</body>
+</html>
